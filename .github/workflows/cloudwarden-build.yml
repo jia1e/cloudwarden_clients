@@ -1,0 +1,49 @@
+name: Build Cloudwarden Web Vault
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Bitwarden web version (for example 2026.11.0)"
+        required: true
+        default: "2026.11.0"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: web-v${{ inputs.version }}
+          fetch-depth: 1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Branding overlay
+        run: node cloudwarden/branding.mjs
+      - name: Install dependencies
+        run: npm ci
+      - name: Build self-hosted web vault
+        run: |
+          cd apps/web
+          npm run dist:oss:selfhost
+      - name: Package release
+        run: |
+          set -euo pipefail
+          mkdir -p release/web-vault
+          cp -R apps/web/build/. release/web-vault/
+          find release -name '*.map' -delete
+          tar -czf "cloudwarden_web_v${{ inputs.version }}.tar.gz" -C release web-vault
+          sha256sum "cloudwarden_web_v${{ inputs.version }}.tar.gz" > "cloudwarden_web_v${{ inputs.version }}.tar.gz.sha256"
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ inputs.version }}
+          name: Cloudwarden Web v${{ inputs.version }}
+          files: |
+            cloudwarden_web_v${{ inputs.version }}.tar.gz
+            cloudwarden_web_v${{ inputs.version }}.tar.gz.sha256
