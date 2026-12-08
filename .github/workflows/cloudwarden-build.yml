@@ -20,6 +20,17 @@ jobs:
         with:
           ref: web-v${{ inputs.version }}
           fetch-depth: 1
+      - name: Apply Vaultwarden compatibility diff
+        run: |
+          set -euo pipefail
+          git remote add vaultwarden https://github.com/vaultwarden/vw_web_builds.git
+          git fetch --depth 1 vaultwarden "v${{ inputs.version }}"
+          git diff --binary HEAD FETCH_HEAD -- apps/web > /tmp/vaultwarden.patch
+          if [ -s /tmp/vaultwarden.patch ]; then
+            git apply --3way /tmp/vaultwarden.patch
+          else
+            echo "No Vaultwarden diff for this version"
+          fi
       - uses: actions/setup-node@v4
         with:
           node-version: 24
