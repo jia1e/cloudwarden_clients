@@ -1,0 +1,87 @@
+name: Build Cloudwarden Web
+
+on:
+  push:
+    tags:
+      - "cloudwarden-web-v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Upstream Bitwarden web version (e.g. 2026.11.1)"
+        required: true
+        default: "2026.11.1"
+      revision:
+        description: "Cloudwarden patch revision"
+        required: true
+        default: "1"
+      ref:
+        description: "Cloudwarden source ref"
+        required: true
+        default: "cloudwarden/dev"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.ref || github.ref }}
+          fetch-depth: 1
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Resolve release version
+        id: meta
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            VERSION="${{ inputs.version }}"
+            REVISION="${{ inputs.revision }}"
+          else
+            TAG="${GITHUB_REF_NAME#cloudwarden-web-v}"
+            VERSION="${TAG%-*}"
+            REVISION="${TAG##*-}"
+          fi
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "revision=${REVISION}" >> "$GITHUB_OUTPUT"
+          echo "release_tag=cloudwarden-web-v${VERSION}-${REVISION}" >> "$GITHUB_OUTPUT"
+          echo "asset=cloudwarden_web_v${VERSION}.tar.gz" >> "$GITHUB_OUTPUT"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build self-hosted Web Vault
+        run: |
+          set -euo pipefail
+          cd apps/web
+          npm run dist:oss:selfhost
+
+      - name: Package release
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p release/web-vault
+          cp -R apps/web/build/. release/web-vault/
+          find release -name '*.map' -delete
+          tar -czf "${{ steps.meta.outputs.asset }}" -C release web-vault
+          sha256sum "${{ steps.meta.outputs.asset }}" > "${{ steps.meta.outputs.asset }}.sha256"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.release_tag }}
+          name: Cloudwarden Web v${{ steps.meta.outputs.version }} rev ${{ steps.meta.outputs.revision }}
+          body: |
+            Built from Cloudwarden `cloudwarden/dev`.
+            Upstream base: `web-v${{ steps.meta.outputs.version }}`.
+            Source maps excluded.
+          files: |
+            ${{ steps.meta.outputs.asset }}
+            ${{ steps.meta.outputs.asset }}.sha256
